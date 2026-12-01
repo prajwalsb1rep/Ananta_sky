@@ -1,5 +1,5 @@
-mcp
-psycopg2-binary
-requests
-fastapi
-uvicorn
+# Runtime uses Python 3.11+ standard library.
+# Optional model-training dependencies:
+catboost==1.2.8
+pandas==2.2.3
+scikit-learn==1.6.1

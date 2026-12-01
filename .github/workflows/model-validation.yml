@@ -1,0 +1,30 @@
+name: Historical model validation
+on:
+  push:
+    branches: [ananta-rebuild]
+    paths:
+      - 'ananta/train_fair.py'
+      - 'Clean_Dataset.csv'
+      - 'requirements.txt'
+      - '.github/workflows/model-validation.yml'
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: |
+          set -o pipefail
+          mkdir -p models
+          python -m ananta.train_fair --csv Clean_Dataset.csv --out models/fair.cbm | tee models/metrics.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-fare-model
+          path: models/
+          retention-days: 7
