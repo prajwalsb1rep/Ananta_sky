@@ -7,6 +7,10 @@ Personal, single-operator, fixed-date airfare hunting MVP. One-way Indian domest
 ## Security: immediate action required
 Rotate the previously exposed Neon and Amadeus credentials. This branch removes the legacy executable scripts containing secrets, but main and prior Git history still contain them. Rotation is essential. Never put real keys, chat IDs, database files or private observations into Git. No old database is contacted.
 
+## Cloud pilot (Neon PostgreSQL)
+
+See [live pilot runbook](docs/live-setup.md). The new cloud worker supports a persistent PostgreSQL database, durable quota reservations, an advisory lock, a freshness-aware notification outbox and optional historical model reference. SQLite remains the isolated local demo. Live scheduler is disabled by default; do not enable before configuring credentials and verifying provider terms.
+
 ## Local setup
 Requires Python 3.11+. No packages needed for the runtime.
 

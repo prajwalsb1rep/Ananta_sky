@@ -1,0 +1,29 @@
+name: Ananta private fare hunter
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */4 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: ananta-live-hunter
+  cancel-in-progress: false
+jobs:
+  hunt:
+    # Disabled unless deliberately enabled; schedules run only on default branch.
+    if: vars.ANANTA_LIVE_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ANANTA_DATABASE_URL: ${{ secrets.ANANTA_DATABASE_URL }}
+      SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      ANANTA_MONTHLY_LIMIT: ${{ vars.ANANTA_MONTHLY_LIMIT || '200' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-live.txt
+      - run: python -m ananta.cloud tick
