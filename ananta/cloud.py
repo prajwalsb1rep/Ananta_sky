@@ -188,11 +188,11 @@ def load_model(db,path):
      ON CONFLICT(singleton) DO UPDATE SET content=excluded.content,sha=excluded.sha,loaded_at=excluded.loaded_at""",(content,sha))
     return sha
 
-def tick(db,fetcher=fetch,sender=notify,clock=now_utc,limit=200,model_factory=HistoricalModel):
+def tick(db,fetcher=fetch,sender=notify,clock=now_utc,limit=200,model_factory=HistoricalModel, only_hunt=None):
     if not 1<=limit<=250: raise ValueError("Monthly limit must be 1..250")
     if not db.execute("SELECT pg_try_advisory_lock(%s) AS locked",(LOCK,)).fetchone()["locked"]:
         return {"status":"busy"}
-    counts={"checks":0,"observations":0,"sent":0,"delivery_errors":0,"model_errors":0}
+    counts={"checks":0,"observations":0,"sent":0,"delivery_errors":0,"model_errors":0,"model_evaluated":0}
     try:
         now=clock(); day=now.astimezone(IST).date()
         with db.transaction():
@@ -200,14 +200,15 @@ def tick(db,fetcher=fetch,sender=notify,clock=now_utc,limit=200,model_factory=Hi
             db.execute("UPDATE sky_checks SET status='abandoned',completed_at=%s WHERE status='reserved'",(now,))
             db.execute("UPDATE sky_alerts SET status='expired' WHERE status='pending' AND expires_at<=%s",(now,))
             db.execute("UPDATE sky_hunts SET status='expired' WHERE status='active' AND departure<=%s",(day,))
-            overdue=db.execute("SELECT * FROM sky_hunts WHERE status='active' AND deadline<%s",(day,)).fetchall()
+            overdue=db.execute("SELECT * FROM sky_hunts WHERE status='active' AND deadline<%s AND (%s::bigint IS NULL OR id=%s::bigint)",(day,only_hunt,only_hunt)).fetchall()
             for row in overdue: miss(db,row,now,"monitoring deadline missed")
         try:
             model=model_factory(db)
         except Exception:
             model=None; counts["model_errors"]+=1
         rows=db.execute("""SELECT * FROM sky_hunts WHERE status='active' AND next_check<=%s
-             ORDER BY deadline,next_check,id LIMIT 5""",(now,)).fetchall()
+             AND (%s::bigint IS NULL OR id=%s::bigint)
+             ORDER BY deadline,next_check,id LIMIT 5""",(now,only_hunt,only_hunt)).fetchall()
         for row in rows:
             h=read_hunt(row); hid=row["id"]; now=clock(); day=now.astimezone(IST).date()
             if day>=h.departure:
@@ -245,6 +246,7 @@ def tick(db,fetcher=fetch,sender=notify,clock=now_utc,limit=200,model_factory=Hi
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     (hid,check,now,offer.price,offer.airline,offer.flight,offer.departure_time,offer.stops,estimate,sha,offer.source_url,offer.provider_search_id))
                 counts["observations"]+=1
+                if estimate is not None: counts["model_evaluated"]+=1
                 # Supersede pending fare messages on every new check; do not send obsolete quotes.
                 db.execute("UPDATE sky_alerts SET status='cancelled' WHERE hunt_id=%s AND status='pending'",(hid,))
                 reason=decide(h,offer,prior,day)
@@ -261,7 +263,8 @@ def tick(db,fetcher=fetch,sender=notify,clock=now_utc,limit=200,model_factory=Hi
         now=clock(); day=now.astimezone(IST).date()
         pending=db.execute("""SELECT a.* FROM sky_alerts a JOIN sky_hunts h ON a.hunt_id=h.id
           WHERE a.status='pending' AND a.expires_at>%s AND h.departure>%s
-          AND h.status IN ('active','deadline_reached','deadline_missed') ORDER BY a.id LIMIT 20""",(now,day)).fetchall()
+          AND (%s::bigint IS NULL OR h.id=%s::bigint)
+          AND h.status IN ('active','deadline_reached','deadline_missed') ORDER BY a.id LIMIT 20""",(now,day,only_hunt,only_hunt)).fetchall()
         for alert in pending:
             now=clock()
             if now>=alert["expires_at"]:
