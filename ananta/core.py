@@ -29,6 +29,8 @@ class Offer:
     flight: str
     departure_time: str
     stops: int
+    source_url: str | None = None
+    provider_search_id: str | None = None
 
 def choose_offer(data: dict, hunt: Hunt) -> Offer | None:
     if data.get("error"):

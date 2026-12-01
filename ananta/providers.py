@@ -1,6 +1,7 @@
 import json
+from dataclasses import replace
 import os
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, parse_qs
 from urllib.request import Request, urlopen
 from .core import Hunt, Offer, choose_offer
 
@@ -21,7 +22,30 @@ def fetch(hunt: Hunt) -> Offer | None:
                   currency="INR", gl="in", hl="en", no_cache="true",
                   api_key=os.environ["SERPAPI_API_KEY"])
     data = request_json("https://serpapi.com/search.json?" + urlencode(params))
-    return choose_offer(data, hunt)
+    return parse_response(data, hunt)
+
+
+def parse_response(data, hunt):
+    # Refuse to label a foreign currency or mismatched query as an INR quote.
+    params = data.get('search_parameters') or {}
+    expected = {'currency':'INR', 'departure_id':hunt.origin, 'arrival_id':hunt.destination,
+                'outbound_date':hunt.departure.isoformat()}
+    if any(params.get(key) != val for key,val in expected.items()) or str(params.get('type')) != '2':
+        raise RuntimeError('Provider search parameters do not match hunt')
+    offer = choose_offer(data,hunt)
+    if offer is None:
+        return None
+    metadata=data.get('search_metadata',{})
+    link=metadata.get('google_flights_url','')
+    try:
+        parsed=urlsplit(link)
+        # Only use Google's parameterized route/date search links, never arbitrary provider URLs.
+        if not (parsed.scheme=='https' and parsed.netloc=='www.google.com' and
+                parsed.path=='/travel/flights' and parse_qs(parsed.query).get('tfs')):
+            link=None
+    except (TypeError,ValueError):
+        link=None
+    return replace(offer, source_url=link, provider_search_id=str(metadata.get('id',''))[:100] or None)
 
 def search_link(hunt: Hunt) -> str:
     query = f"one way economy flights {hunt.origin} to {hunt.destination} {hunt.departure.isoformat()}"

@@ -43,8 +43,11 @@ CREATE TABLE IF NOT EXISTS sky_observations (
  currency text NOT NULL DEFAULT 'INR' CHECK(currency='INR'),
  airline text NOT NULL, flight text NOT NULL, departure_time text NOT NULL,
  stops integer NOT NULL CHECK(stops>=0), provider text NOT NULL DEFAULT 'serpapi',
- historical_estimate integer, model_sha text
+ historical_estimate integer, model_sha text,
+ source_url text, provider_search_id text
 );
+ALTER TABLE sky_observations ADD COLUMN IF NOT EXISTS source_url text;
+ALTER TABLE sky_observations ADD COLUMN IF NOT EXISTS provider_search_id text;
 CREATE INDEX IF NOT EXISTS sky_observations_history ON sky_observations(hunt_id,observed_at DESC);
 CREATE TABLE IF NOT EXISTS sky_alerts (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -238,9 +241,9 @@ def tick(db,fetcher=fetch,sender=notify,clock=now_utc,limit=200,model_factory=Hi
                     if day>=h.deadline: miss(db,row,now,outcome)
                     continue
                 prior=db.execute("SELECT min(price) AS low FROM sky_observations WHERE hunt_id=%s",(hid,)).fetchone()["low"]
-                db.execute("""INSERT INTO sky_observations(hunt_id,check_id,observed_at,price,airline,flight,departure_time,stops,historical_estimate,model_sha)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (hid,check,now,offer.price,offer.airline,offer.flight,offer.departure_time,offer.stops,estimate,sha))
+                db.execute("""INSERT INTO sky_observations(hunt_id,check_id,observed_at,price,airline,flight,departure_time,stops,historical_estimate,model_sha,source_url,provider_search_id)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (hid,check,now,offer.price,offer.airline,offer.flight,offer.departure_time,offer.stops,estimate,sha,offer.source_url,offer.provider_search_id))
                 counts["observations"]+=1
                 # Supersede pending fare messages on every new check; do not send obsolete quotes.
                 db.execute("UPDATE sky_alerts SET status='cancelled' WHERE hunt_id=%s AND status='pending'",(hid,))
@@ -250,7 +253,7 @@ def tick(db,fetcher=fetch,sender=notify,clock=now_utc,limit=200,model_factory=Hi
                     msg=(f"Ananta Sky · {h.origin} → {h.destination} | {h.departure}\n"
                          f"INR {offer.price:,} | {offer.airline} {offer.flight} | {offer.departure_time} | {offer.stops} stops\n"
                          f"{reason}\nObserved {now.astimezone(IST):%d %b %H:%M IST}. Price may change.\n"
-                         f"Search & book: {search_link(h)}")
+                         f"Search & book: {offer.source_url or search_link(h)}")
                     queue(db,hid,event,msg,now)
                 if day>=h.deadline:
                     db.execute("UPDATE sky_hunts SET status='deadline_reached' WHERE id=%s",(hid,))
