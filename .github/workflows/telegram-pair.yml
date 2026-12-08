@@ -1,0 +1,27 @@
+name: Ananta Telegram private pairing
+on:
+  push:
+    branches: [ananta-rebuild]
+    paths:
+      - '.github/workflows/telegram-pair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ananta-telegram-pair
+  cancel-in-progress: false
+jobs:
+  pair:
+    if: github.ref == 'refs/heads/ananta-rebuild' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Pair private chat
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ANANTA_PAIR_CODE: ${{ secrets.ANANTA_PAIR_CODE }}
+        run: python -m ananta.telegram_pair
