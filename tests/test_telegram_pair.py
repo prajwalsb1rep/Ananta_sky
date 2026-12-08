@@ -17,3 +17,6 @@ class PairTest(unittest.TestCase):
         with self.assertRaises(ValueError): find_chat([self.update(),self.update(chat=456)],self.code,self.now)
     def test_repeat_same_chat(self):
         self.assertEqual(find_chat([self.update(),self.update()],self.code,self.now),123)
+
+    def test_command_spacing_and_suffix(self):
+        self.assertEqual(find_chat([self.update(text=" /pair@AnantaSkyBot  "+self.code+"  ")],self.code,self.now),123)

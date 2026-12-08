@@ -8,6 +8,7 @@ def find_chat(updates,code,now):
     if not isinstance(code,str) or len(code)<16 or any(c.isspace() for c in code):
         raise ValueError("Pairing code must be at least 16 characters without spaces")
     found=set()
+    stats={"updates":len(updates),"private":0,"fresh":0,"pair_commands":0,"matches":0}
     for update in updates:
         msg=update.get("message") or {}
         chat=msg.get("chat") or {}
@@ -15,12 +16,19 @@ def find_chat(updates,code,now):
         ts=msg.get("date",0)
         if chat.get("type")!="private" or sender.get("is_bot") or sender.get("id")!=chat.get("id"):
             continue
-        if not isinstance(ts,int) or not 0<=now-ts<=86400:
+        stats["private"]+=1
+        if not isinstance(ts,int) or not -120<=now-ts<=86400:
             continue
+        stats["fresh"]+=1
         content=msg.get("text")
-        if isinstance(content,str) and hmac.compare_digest(content.encode(),("/pair "+code).encode()):
+        if not isinstance(content,str): continue
+        parts=content.strip().split(maxsplit=1)
+        if len(parts)!=2 or parts[0].casefold() not in ("/pair","/pair@anantaskybot"): continue
+        stats["pair_commands"]+=1
+        if hmac.compare_digest(parts[1].strip().encode(),code.encode()):
             if type(chat.get("id")) is int and chat["id"]>0:
-                found.add(chat["id"])
+                found.add(chat["id"]); stats["matches"]+=1
+    print("Pairing diagnostics (counts only):",stats)
     if len(found)!=1:
         raise ValueError("No unique fresh pairing message")
     return found.pop()
@@ -45,7 +53,8 @@ def main():
         info=request_json(base+"/getWebhookInfo")
         if not info.get("ok") or info.get("result",{}).get("url"):
             print("Webhook active or unavailable; no changes made."); return 1
-        updates=request_json(base+"/getUpdates",{"timeout":0,"limit":100,"allowed_updates":["message"]})
+        print("Telegram pending update count:",info.get("result",{}).get("pending_update_count","unknown"))
+        updates=request_json(base+"/getUpdates",{"timeout":5,"limit":100,"allowed_updates":["message"]})
         if not updates.get("ok"):
             raise ValueError("Could not retrieve updates")
         try:

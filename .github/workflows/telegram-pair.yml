@@ -4,6 +4,7 @@ on:
     branches: [ananta-rebuild]
     paths:
       - '.github/workflows/telegram-pair.yml'
+      - 'ananta/telegram_pair.py'
   workflow_dispatch:
 permissions:
   contents: read
