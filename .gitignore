@@ -1,0 +1,12 @@
+# Local secrets and private data
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db
+__pycache__/
+*.pyc
+.venv/
+models/
+catboost_info/
+.pytest_cache/

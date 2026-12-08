@@ -1,0 +1,66 @@
+name: Ananta private fare hunter
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Private pilot operation (trip configured in a secret)
+        type: choice
+        options: [preflight, telegram-test, start, tick, booked]
+        default: preflight
+  schedule:
+    - cron: '17 */4 * * *'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ananta-live-hunter
+  cancel-in-progress: false
+jobs:
+  hunt:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ANANTA_LIVE_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ANANTA_DATABASE_URL: ${{ secrets.ANANTA_DATABASE_URL }}
+      SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      ANANTA_PILOT_TRIP: ${{ secrets.ANANTA_PILOT_TRIP }}
+      ANANTA_MONTHLY_LIMIT: ${{ vars.ANANTA_MONTHLY_LIMIT || '200' }}
+      OPERATION: ${{ inputs.operation || 'tick' }}
+      READY: ${{ vars.ANANTA_PILOT_READY || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-live.txt
+      - name: Safety gate
+        if: env.OPERATION != 'preflight'
+        run: |
+          if [ "$READY" != "true" ]; then
+            echo "Pilot disabled: confirm security, provider terms and hard free cap first."
+            exit 1
+          fi
+      - name: Retrieve trained historical model
+        if: env.OPERATION == 'start'
+        id: model
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: historical-fare-model
+          run-id: '46636618426'
+          github-token: ${{ github.token }}
+          path: models
+      - name: Rebuild expired model artifact
+        if: env.OPERATION == 'start' && steps.model.outcome == 'failure'
+        run: |
+          pip install -r requirements.txt
+          python -m ananta.train_fair --csv Clean_Dataset.csv --out models/fair.cbm
+      - name: Execute requested operation
+        run: |
+          case "$OPERATION" in
+            preflight|telegram-test|start|booked) python -m ananta.pilot "$OPERATION" ;;
+            tick) python -m ananta.cloud tick ;;
+            *) exit 1 ;;
+          esac
