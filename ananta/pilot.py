@@ -4,7 +4,7 @@ import json
 import os
 from datetime import date, timedelta
 from .core import Hunt
-from .cloud import connect, init, add, now_utc, tick, load_model, HistoricalModel, IST, LOCK, close
+from .cloud import connect, init, add, now_utc, tick, load_model, HistoricalModel, IST, LOCK, close, configure_recipient
 from .providers import notify
 
 def parse_trip(raw, today, require_future=True):
@@ -40,7 +40,7 @@ def get_or_create(db,h,now):
         db.execute("SELECT pg_advisory_unlock(%s)",(LOCK,))
 
 def preflight(require_future=True):
-    names=("ANANTA_DATABASE_URL","SERPAPI_API_KEY","TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID","ANANTA_PILOT_TRIP")
+    names=("ANANTA_DATABASE_URL","SERPAPI_API_KEY","TELEGRAM_BOT_TOKEN","ANANTA_PILOT_TRIP")
     missing=[key for key in names if not os.environ.get(key)]
     if missing:
         print("Missing configuration:",", ".join(missing))
@@ -59,7 +59,9 @@ def main():
         if args.mode=="preflight":
             print("Required configuration present; external connectivity not tested."); return
         if args.mode=="telegram-test":
-            notify("Ananta Sky: Telegram connection test. No airfare search or recommendation was made.")
+            with connect() as db:
+                configure_recipient(db)
+                notify("Ananta Sky: Telegram connection test. No airfare search or recommendation was made.")
             print("Telegram accepted connection test."); return
         with connect() as db:
             if args.mode=="booked":
@@ -67,6 +69,7 @@ def main():
                    ORDER BY id DESC LIMIT 1""",(h.origin,h.destination,h.departure,h.nonstop)).fetchone()
                 print("Hunt closed:",bool(row and close(db,row["id"]))); return
             init(db)
+            configure_recipient(db)
             load_model(db,args.model)
             if HistoricalModel(db).model is None: raise RuntimeError("Model missing")
             hid,created=get_or_create(db,h,now_utc())

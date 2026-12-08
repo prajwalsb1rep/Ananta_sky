@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS sky_alerts (
  attempts integer NOT NULL DEFAULT 0, sent_at timestamptz, UNIQUE(hunt_id,event)
 );
 CREATE INDEX IF NOT EXISTS sky_alerts_pending ON sky_alerts(status,expires_at);
+CREATE TABLE IF NOT EXISTS sky_telegram_recipient (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ chat_id bigint NOT NULL CHECK(chat_id>0),
+ bot_id bigint NOT NULL CHECK(bot_id>0),
+ paired_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS sky_model (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
  content bytea NOT NULL, sha text NOT NULL, loaded_at timestamptz NOT NULL
@@ -78,6 +84,19 @@ def connect():
 def init(db):
     with db.transaction():
         db.execute(SCHEMA)
+
+def configure_recipient(db):
+    row=db.execute("SELECT chat_id,bot_id FROM sky_telegram_recipient WHERE singleton").fetchone()
+    if row:
+        token=os.environ.get("TELEGRAM_BOT_TOKEN","")
+        if token.split(":",1)[0]!=str(row["bot_id"]):
+            raise ValueError("Configured bot differs from paired bot")
+        existing=os.environ.get("TELEGRAM_CHAT_ID","")
+        if existing and existing!=str(row["chat_id"]):
+            raise ValueError("Telegram recipient conflicts with verified pairing")
+        os.environ["TELEGRAM_CHAT_ID"]=str(row["chat_id"])
+    if not os.environ.get("TELEGRAM_CHAT_ID","").isdigit() or int(os.environ["TELEGRAM_CHAT_ID"])<=0:
+        raise ValueError("Private Telegram recipient not configured")
 
 def read_hunt(row):
     return Hunt(row["origin"],row["destination"],row["departure"],row["deadline"],row["nonstop"],row["target"])
@@ -291,9 +310,12 @@ def main():
     args=p.parse_args()
     try:
         if args.cmd=="telegram-test":
-            notify("Ananta Sky setup test. No fare search or booking was performed."); print("Telegram accepted setup test."); return
+            with connect() as db:
+                configure_recipient(db)
+                notify("Ananta Sky setup test. No fare search or booking was performed.")
+            print("Telegram accepted setup test."); return
         if args.cmd=="tick":
-            for key in ("SERPAPI_API_KEY","TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID"):
+            for key in ("SERPAPI_API_KEY","TELEGRAM_BOT_TOKEN"):
                 if not os.environ.get(key): raise ValueError("Missing "+key)
         with connect() as db:
             if args.cmd=="init": init(db); print("Schema initialized")
@@ -301,7 +323,9 @@ def main():
                 h=Hunt(args.origin.upper(),args.destination.upper(),args.departure,
                        args.deadline or args.departure-timedelta(days=1),args.nonstop,args.target)
                 print("Hunt created:",add(db,h,now_utc()))
-            elif args.cmd=="tick": print(tick(db,limit=int(os.environ.get("ANANTA_MONTHLY_LIMIT","200"))))
+            elif args.cmd=="tick":
+                configure_recipient(db)
+                print(tick(db,limit=int(os.environ.get("ANANTA_MONTHLY_LIMIT","200"))))
             elif args.cmd=="booked": print("Closed:",close(db,args.id))
             elif args.cmd=="model-load": print("Model SHA256:",load_model(db,args.path))
             elif args.cmd=="list":

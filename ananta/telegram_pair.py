@@ -1,4 +1,4 @@
-"""One-time private chat discovery, no credential or chat ID in stdout."""
+"""One-time authenticated private Telegram pairing. Never log credentials or chat IDs."""
 import hmac
 import os
 import time
@@ -22,35 +22,60 @@ def find_chat(updates,code,now):
             if type(chat.get("id")) is int and chat["id"]>0:
                 found.add(chat["id"])
     if len(found)!=1:
-        raise ValueError("Send the exact private pairing command to your bot, then rerun")
+        raise ValueError("No unique fresh pairing message")
     return found.pop()
 
 def main():
     token=os.environ.get("TELEGRAM_BOT_TOKEN","")
     code=os.environ.get("ANANTA_PAIR_CODE","")
-    if not token or len(code)<16 or any(c.isspace() for c in code):
-        print("Add rotated TELEGRAM_BOT_TOKEN and a private ANANTA_PAIR_CODE of at least 16 characters, then rerun.")
+    missing=[key for key in ("TELEGRAM_BOT_TOKEN","ANANTA_DATABASE_URL","ANANTA_PAIR_CODE") if not os.environ.get(key)]
+    print("SERPAPI_API_KEY present:",bool(os.environ.get("SERPAPI_API_KEY")))
+    if missing:
+        print("Missing repository secret(s):",", ".join(missing))
+        return 2
+    if len(code)<16 or any(c.isspace() for c in code):
+        print("ANANTA_PAIR_CODE must be at least 16 characters without spaces.")
         return 2
     base="https://api.telegram.org/bot"+token
     try:
         bot=request_json(base+"/getMe")
         if not bot.get("ok") or bot.get("result",{}).get("username","").casefold()!="anantaskybot":
-            raise ValueError("Token not for AnantaSkyBot")
+            print("Token does not identify AnantaSkyBot."); return 1
+        print("Telegram bot authentication verified.")
         info=request_json(base+"/getWebhookInfo")
         if not info.get("ok") or info.get("result",{}).get("url"):
-            raise ValueError("Webhook active; no changes made")
+            print("Webhook active or unavailable; no changes made."); return 1
         updates=request_json(base+"/getUpdates",{"timeout":0,"limit":100,"allowed_updates":["message"]})
         if not updates.get("ok"):
             raise ValueError("Could not retrieve updates")
-        chat=find_chat(updates["result"],code,int(time.time()))
-        result=request_json(base+"/sendMessage",{"chat_id":chat,"text":
-            f"Ananta Sky pairing successful. Your private Telegram chat ID is {chat}. Save it as TELEGRAM_CHAT_ID in Ananta Sky's GitHub Actions secrets. This is a connection test, not a flight-price alert."})
-        if not result.get("ok"):
-            raise ValueError("Message not accepted")
-        print("Telegram accepted private pairing message. Check your bot chat.")
+        try:
+            chat=find_chat(updates["result"],code,int(time.time()))
+        except ValueError:
+            print("No unique recent private pairing message found. Send /pair followed by your exact secret code in the bot chat.")
+            return 1
+        from .cloud import connect, init, LOCK
+        bot_id=bot["result"]["id"]
+        with connect() as db:
+            init(db)
+            print("Neon connection and schema verified from the worker.")
+            if not db.execute("SELECT pg_try_advisory_lock(%s) AS locked",(LOCK,)).fetchone()["locked"]:
+                raise RuntimeError("Worker busy")
+            try:
+                row=db.execute("SELECT chat_id,bot_id FROM sky_telegram_recipient WHERE singleton").fetchone()
+                if row and (row["chat_id"]!=chat or row["bot_id"]!=bot_id):
+                    print("Existing pairing differs; refusing to replace private recipient.")
+                    return 1
+                result=request_json(base+"/sendMessage",{"chat_id":chat,"text":
+                    "Ananta Sky is connected! Your private chat is linked to the database. This is a connection test, not a fare alert."})
+                if not result.get("ok"): raise ValueError("Message not accepted")
+                db.execute("""INSERT INTO sky_telegram_recipient(singleton,chat_id,bot_id)
+                    VALUES(true,%s,%s) ON CONFLICT(singleton) DO NOTHING""",(chat,bot_id))
+            finally:
+                db.execute("SELECT pg_advisory_unlock(%s)",(LOCK,))
+        print("Telegram connection test accepted and private recipient persisted in Neon.")
         return 0
     except Exception:
-        print("Pairing unsuccessful. Verify rotated token, bot username, pairing message within 24 hours, and that no webhook is active. No credentials or chat IDs logged.")
+        print("Pairing unsuccessful; inspect preceding safe status lines. No credentials or chat IDs logged.")
         return 1
 
 if __name__=="__main__":
